@@ -69,7 +69,7 @@ function Highlighted({ input, matches }: { input: string; matches: Match[] }) {
   if (pos < input.length) pieces.push({ text: input.slice(pos), match: false, key: `t${pos}` });
 
   return (
-    <div className="min-h-10 rounded-lg bg-bg/60 px-3 py-2.5 font-mono text-[14px] leading-7 break-all whitespace-pre-wrap">
+    <div className="max-h-60 min-h-10 overflow-y-auto rounded-lg bg-bg/60 px-3 py-2.5 font-mono text-[14px] leading-7 break-all whitespace-pre-wrap">
       {input.length === 0 && <span className="text-muted italic">empty string</span>}
       {pieces.map((p) => (
         <Fragment key={p.key}>

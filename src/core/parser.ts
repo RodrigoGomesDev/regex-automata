@@ -2,6 +2,9 @@ import type { AstNode } from './ast';
 import { RegexSyntaxError } from './errors';
 import { tokenize, type Token } from './lexer';
 
+/** Bounds recursion in the parser, the NFA builder and the AST view. */
+export const MAX_DEPTH = 500;
+
 /**
  * Recursive-descent parser.
  *
@@ -16,6 +19,7 @@ export function parse(pattern: string): AstNode {
 
 class Parser {
   private pos = 0;
+  private depth = 0;
   private readonly tokens: Token[];
 
   constructor(tokens: Token[]) {
@@ -84,7 +88,11 @@ class Parser {
       case 'anchor':
         return { type: 'Anchor', kind: tok.anchor, start: tok.start, end: tok.end };
       case 'groupOpen': {
+        if (++this.depth > MAX_DEPTH) {
+          throw new RegexSyntaxError(`Groups are nested more than ${MAX_DEPTH} deep`, tok.start, tok.end - tok.start);
+        }
         const child = this.parseAlternation();
+        this.depth--;
         const close = this.next();
         if (close.kind !== 'groupClose') {
           throw new RegexSyntaxError('Unterminated group (missing closing parenthesis)', tok.start, tok.end - tok.start);

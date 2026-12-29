@@ -44,6 +44,22 @@ export interface Layout {
 
 const CHAR_WIDTH = 7.2;
 const PADDING = 36;
+const MAX_NODES = 400;
+const MAX_EDGES = 600;
+/** Edges beyond one per node are what make layered layout expensive. */
+const MAX_EXTRA_EDGES = 150;
+const MAX_LABEL = 28;
+const MAX_TITLE_MEMBERS = 24;
+
+/** False when layout would block the page for seconds and the drawing would be unreadable anyway. */
+export function isDrawable({ nodes, edges }: GraphModel): boolean {
+  return nodes.length <= MAX_NODES && edges.length <= MAX_EDGES && edges.length - nodes.length <= MAX_EXTRA_EDGES;
+}
+
+export const shortLabel = (label: string) => (label.length > MAX_LABEL ? `${label.slice(0, MAX_LABEL - 1)}…` : label);
+
+const listMembers = (ids: number[]) =>
+  ids.length > MAX_TITLE_MEMBERS ? `${ids.slice(0, MAX_TITLE_MEMBERS).join(', ')}, …` : ids.join(', ');
 
 export function nfaModel(compiled: Compiled): GraphModel {
   const { nfa } = compiled;
@@ -68,7 +84,7 @@ export function dfaModel(dfa: Dfa, membersLabel: string): GraphModel {
       label: String(s.id),
       accepting: s.accepting,
       acceptingAtEnd: s.acceptingAtEnd,
-      title: `State ${s.id} = ${membersLabel} {${s.members.join(', ')}}${
+      title: `State ${s.id} = ${membersLabel} {${listMembers(s.members)}}${
         s.accepting ? ' (accepting)' : s.acceptingAtEnd ? ' (accepting at end of input)' : ''
       }`,
     })),
@@ -89,7 +105,7 @@ export function layoutGraph(model: GraphModel): Layout {
     g.setEdge(
       String(e.from),
       String(e.to),
-      { width: e.label.length * CHAR_WIDTH + 10, height: 16, labelpos: 'c' },
+      { width: shortLabel(e.label).length * CHAR_WIDTH + 10, height: 16, labelpos: 'c' },
       `e${i}`,
     );
   });

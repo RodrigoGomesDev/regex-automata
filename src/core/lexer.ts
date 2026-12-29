@@ -246,6 +246,7 @@ function lexClass(pattern: string, start: number): { set: CharSet; end: number }
   }
 
   if (i >= pattern.length) throw new RegexSyntaxError('Unterminated character class', start);
-  const set = CharSet.union(...parts);
+  // Not CharSet.union(...parts): spreading a very long class overflows the call stack.
+  const set = CharSet.fromRanges(parts.flatMap((p) => p.ranges));
   return { set: negated ? set.complement() : set, end: i + 1 };
 }
