@@ -1,5 +1,5 @@
 import { DEAD, type Dfa } from './dfa';
-import { epsilonClosure, type Nfa } from './nfa';
+import { createCloser, type Nfa } from './nfa';
 
 export interface Match {
   /** Inclusive start index (UTF-16 code units). */
@@ -30,10 +30,11 @@ export function fullMatch(dfa: Dfa, input: string): boolean {
  * Like JavaScript's `matchAll`, an empty match advances the scan by one.
  */
 export function findAll(dfa: Dfa, input: string): Match[] {
+  const matchAt = createMatcher(dfa, input);
   const matches: Match[] = [];
   let pos = 0;
   while (pos <= input.length) {
-    const end = longestMatchAt(dfa, input, pos);
+    const end = matchAt(pos);
     if (end === -1) {
       pos++;
       continue;
@@ -46,8 +47,9 @@ export function findAll(dfa: Dfa, input: string): Match[] {
 
 /** First match, or null. */
 export function search(dfa: Dfa, input: string): Match | null {
+  const matchAt = createMatcher(dfa, input);
   for (let pos = 0; pos <= input.length; pos++) {
-    const end = longestMatchAt(dfa, input, pos);
+    const end = matchAt(pos);
     if (end !== -1) return { start: pos, end, text: input.slice(pos, end) };
   }
   return null;
@@ -55,15 +57,39 @@ export function search(dfa: Dfa, input: string): Match | null {
 
 /** End index of the longest match starting at `pos`, or -1. */
 export function longestMatchAt(dfa: Dfa, input: string, pos: number): number {
-  let state = pos === 0 ? dfa.start : dfa.searchStart;
-  let last = -1;
-  for (let i = pos; state !== DEAD; i++) {
-    const s = dfa.states[state];
-    if (i === input.length ? s.acceptingAtEnd : s.accepting) last = i;
-    if (i === input.length) break;
-    state = step(dfa, state, input.charCodeAt(i));
-  }
-  return last;
+  return createMatcher(dfa, input)(pos);
+}
+
+const MAX_MEMO = 1_000_000;
+
+/**
+ * Longest-match scanner over one input. It remembers the (state, position)
+ * pairs that never reach another accept (Reps' maximal-munch memoization), so
+ * scanning every start position stays linear instead of quadratic.
+ */
+function createMatcher(dfa: Dfa, input: string): (pos: number) => number {
+  const failed = new Set<number>();
+  const width = dfa.states.length;
+  return (pos) => {
+    let state = pos === 0 ? dfa.start : dfa.searchStart;
+    let last = -1;
+    let pending: number[] = [];
+    for (let i = pos; state !== DEAD; i++) {
+      const key = i * width + state;
+      if (failed.has(key)) break;
+      const s = dfa.states[state];
+      if (i === input.length ? s.acceptingAtEnd : s.accepting) {
+        last = i;
+        pending = [];
+      } else {
+        pending.push(key);
+      }
+      if (i === input.length) break;
+      state = step(dfa, state, input.charCodeAt(i));
+    }
+    for (const key of pending) if (failed.size < MAX_MEMO) failed.add(key);
+    return last;
+  };
 }
 
 export interface DfaTrace {
@@ -103,7 +129,8 @@ export interface NfaTrace {
  */
 export function simulateNfa(nfa: Nfa, input: string): NfaTrace {
   const ctx = (i: number) => ({ atStart: i === 0, atEnd: i === input.length });
-  let active = epsilonClosure(nfa, [nfa.start], ctx(0));
+  const close = createCloser(nfa);
+  let active = close([nfa.start], ctx(0));
   const steps: NfaStep[] = [{ position: 0, char: null, active }];
 
   for (let i = 0; i < input.length; i++) {
@@ -114,7 +141,7 @@ export function simulateNfa(nfa: Nfa, input: string): NfaTrace {
         if (e.label.kind === 'set' && e.label.set.has(code)) next.add(e.to);
       }
     }
-    active = epsilonClosure(nfa, next, ctx(i + 1));
+    active = close(next, ctx(i + 1));
     steps.push({ position: i + 1, char: input[i], active });
   }
 

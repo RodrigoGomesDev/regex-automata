@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
 import { DEAD, simulateNfa, traceDfa, type Compiled } from '../../core';
 import { AutomatonGraph } from '../graph/AutomatonGraph';
-import { dfaModel, layoutGraph, nfaModel } from '../graph/layout';
+import { animatedInput } from '../animation';
+import { dfaModel, isDrawable, layoutGraph, nfaModel } from '../graph/layout';
 import { usePlayer } from '../hooks/usePlayer';
 import { AstTree } from './AstTree';
 import { InputTape } from './InputTape';
@@ -25,25 +26,33 @@ export function AutomatonPanel({ compiled, input, tab, onTabChange }: Props) {
     { id: 'ast', label: 'AST' },
   ];
 
-  const layout = useMemo(() => {
-    if (tab === 'nfa') return layoutGraph(nfaModel(compiled));
-    if (tab === 'dfa') return layoutGraph(dfaModel(compiled.dfa, 'NFA states'));
-    if (tab === 'min') return layoutGraph(dfaModel(compiled.minDfa, 'DFA states'));
-    return null;
+  const graph = useMemo(() => {
+    if (tab === 'ast') return null;
+    const model =
+      tab === 'nfa'
+        ? nfaModel(compiled)
+        : tab === 'dfa'
+          ? dfaModel(compiled.dfa, 'NFA states')
+          : dfaModel(compiled.minDfa, 'DFA states');
+    return { model, layout: isDrawable(model) ? layoutGraph(model) : null };
   }, [compiled, tab]);
+  const layout = graph?.layout ?? null;
 
+  const traced = animatedInput(input);
+  const truncated = traced.length < input.length;
   const traces = useMemo(
     () => ({
-      nfa: simulateNfa(compiled.nfa, input),
-      dfa: traceDfa(compiled.dfa, input),
-      min: traceDfa(compiled.minDfa, input),
+      nfa: simulateNfa(compiled.nfa, traced),
+      dfa: traceDfa(compiled.dfa, traced),
+      min: traceDfa(compiled.minDfa, traced),
     }),
-    [compiled, input],
+    [compiled, traced],
   );
 
-  const player = usePlayer(input.length + 1, `${compiled.pattern}\u0000${input}`);
+  const player = usePlayer(traced.length + 1, `${compiled.pattern}\u0000${input}`);
   const { step } = player;
-  const atEnd = step === input.length;
+  // At the cut of a truncated input nothing is at the end yet.
+  const atEnd = !truncated && step === input.length;
 
   let active = new Set<number>();
   let activeEdge: { from: number; to: number } | null = null;
@@ -95,7 +104,20 @@ export function AutomatonPanel({ compiled, input, tab, onTabChange }: Props) {
 
       <div className="relative h-[340px] bg-bg/40 sm:h-[460px] lg:h-[520px]">
         {layout ? (
-          <AutomatonGraph layout={layout} active={active} activeEdge={activeEdge} accepted={showVerdict && accepted} />
+          <AutomatonGraph
+            layout={layout}
+            active={active}
+            activeEdge={activeEdge}
+            accepted={showVerdict && accepted}
+            step={step}
+          />
+        ) : graph ? (
+          <p className="grid h-full place-content-center px-6 text-center text-sm text-muted">
+            <span className="font-mono text-text">
+              {graph.model.nodes.length} states, {graph.model.edges.length} edges
+            </span>
+            Too large to draw. Matching and stepping still apply.
+          </p>
         ) : (
           <AstTree ast={compiled.ast} pattern={compiled.pattern} />
         )}
@@ -103,12 +125,17 @@ export function AutomatonPanel({ compiled, input, tab, onTabChange }: Props) {
       </div>
 
       <div className="flex flex-col gap-4 border-t border-border p-4 sm:p-5">
-        <InputTape input={input} position={step} onSeek={player.seek} />
+        <InputTape input={traced} position={step} onSeek={player.seek} />
+        {truncated && (
+          <p className="text-xs text-muted">
+            Stepping covers the first {traced.length} of {input.length} characters.
+          </p>
+        )}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <StepControls player={player} />
           <Status
             step={step}
-            total={input.length}
+            total={traced.length}
             active={tab === 'ast' ? null : [...active]}
             stuck={stuck}
             acceptingNow={acceptingNow}

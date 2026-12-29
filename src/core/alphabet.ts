@@ -11,7 +11,7 @@ export interface Alphabet {
   readonly classes: readonly CharSet[];
   /** Class id for a code unit, or -1 if no transition in the automaton can consume it. */
   classify(code: number): number;
-  /** Ids of the classes whose union is exactly `set` (assuming `set` was part of the partition). */
+  /** Ids of the classes whose union is exactly `set` (empty unless `set` was part of the partition). */
   classesOf(set: CharSet): number[];
 }
 
@@ -33,21 +33,39 @@ export function partitionAlphabet(sets: readonly CharSet[]): Alphabet {
   const intervalClass: number[] = [];
   const classRanges: [number, number][][] = [];
   const classBySignature = new Map<string, number>();
+  const classesBySet = unique.map((): number[] => []);
+
+  // Sweep the boundaries, tracking which sets contain the current interval.
+  const opening = new Map<number, number[]>();
+  const closing = new Map<number, number[]>();
+  const push = (map: Map<number, number[]>, at: number, idx: number) => {
+    const list = map.get(at);
+    if (list) list.push(idx);
+    else map.set(at, [idx]);
+  };
+  unique.forEach((s, idx) => {
+    for (const [lo, hi] of s.ranges) {
+      push(opening, lo, idx);
+      push(closing, hi + 1, idx);
+    }
+  });
+  const inside = new Set<number>();
 
   for (let i = 0; i + 1 < points.length; i++) {
     const lo = points[i];
     const hi = points[i + 1] - 1;
-    const signature = unique
-      .map((s, idx) => (s.has(lo) ? idx : -1))
-      .filter((idx) => idx >= 0)
-      .join(',');
+    for (const idx of closing.get(lo) ?? []) inside.delete(idx);
+    for (const idx of opening.get(lo) ?? []) inside.add(idx);
+    const members = [...inside].sort((a, b) => a - b);
     let cls = -1;
-    if (signature !== '') {
+    if (members.length > 0) {
+      const signature = members.join(',');
       cls = classBySignature.get(signature) ?? -1;
       if (cls === -1) {
         cls = classRanges.length;
         classBySignature.set(signature, cls);
         classRanges.push([]);
+        for (const idx of members) classesBySet[idx].push(cls);
       }
       classRanges[cls].push([lo, hi]);
     }
@@ -78,13 +96,8 @@ export function partitionAlphabet(sets: readonly CharSet[]): Alphabet {
     return found === -1 ? -1 : intervalClass[found];
   };
 
-  const classesOf = (set: CharSet): number[] => {
-    const ids: number[] = [];
-    classes.forEach((cls, id) => {
-      if (set.has(cls.min)) ids.push(id);
-    });
-    return ids;
-  };
+  const idsByKey = new Map(unique.map((set, idx) => [set.key(), classesBySet[idx]]));
+  const classesOf = (set: CharSet): number[] => idsByKey.get(set.key()) ?? [];
 
   return { classes, classify, classesOf };
 }

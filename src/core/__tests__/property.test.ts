@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { compile } from '../compile';
-import { fullMatch, search, simulateNfa } from '../match';
+import { findAll, fullMatch, search, simulateNfa } from '../match';
 import { minimizeDfa } from '../dfa';
 
 function mulberry32(seed: number) {
@@ -101,6 +101,36 @@ describe('engine vs JavaScript RegExp (property-based)', () => {
           expect(ours.end - ours.start).toBeGreaterThanOrEqual(theirs[0].length);
           expect(anchored.test(ours.text)).toBe(true);
         }
+      }
+    }
+  });
+
+  it('finds exactly the leftmost-longest matches, anchors included', () => {
+    const rng = mulberry32(31337);
+    for (let i = 0; i < CASES / 2; i++) {
+      const pattern = genPattern(rng, 3);
+      const { minDfa } = compile(pattern);
+      for (let j = 0; j < INPUTS_PER_CASE; j++) {
+        const input = genInput(rng);
+        // True if the pattern matches exactly input[from, to), with anchors bound to the whole input.
+        const spans = (from: number, to: number) => {
+          const re = new RegExp(`(?<=^[\\s\\S]{${from}})(?:${pattern})(?<=^[\\s\\S]{${to}})`, 'y');
+          re.lastIndex = from;
+          return re.test(input);
+        };
+        const expected: [number, number][] = [];
+        for (let from = 0; from <= input.length; ) {
+          let to = input.length;
+          while (to >= from && !spans(from, to)) to--;
+          if (to < from) {
+            from++;
+            continue;
+          }
+          expected.push([from, to]);
+          from = to > from ? to : from + 1;
+        }
+        const found = findAll(minDfa, input).map((m) => [m.start, m.end]);
+        expect(found, `/${pattern}/ on ${JSON.stringify(input)}`).toEqual(expected);
       }
     }
   });

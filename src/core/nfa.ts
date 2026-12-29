@@ -141,23 +141,38 @@ export interface ClosureContext {
   atEnd: boolean;
 }
 
+export type Closer = (states: Iterable<number>, ctx: ClosureContext) => number[];
+
+/** Epsilon-closure function for one NFA; reuses its visit marks across calls. */
+export function createCloser(nfa: Nfa): Closer {
+  const seen = new Uint32Array(nfa.stateCount);
+  let generation = 0;
+  return (states, ctx) => {
+    generation++;
+    const found: number[] = [];
+    const stack: number[] = [];
+    const visit = (s: number) => {
+      if (seen[s] === generation) return;
+      seen[s] = generation;
+      found.push(s);
+      stack.push(s);
+    };
+    for (const s of states) visit(s);
+    while (stack.length > 0) {
+      for (const e of nfa.out[stack.pop()!]) {
+        const { label } = e;
+        if (label.kind === 'epsilon' || (label.kind === 'assert' && (label.anchor === 'start' ? ctx.atStart : ctx.atEnd))) {
+          visit(e.to);
+        }
+      }
+    }
+    return Array.from(Int32Array.from(found).sort());
+  };
+}
+
 /** Epsilon closure, following assertion edges only when the context satisfies them. */
 export function epsilonClosure(nfa: Nfa, states: Iterable<number>, ctx: ClosureContext): number[] {
-  const seen = new Set<number>();
-  const stack = [...states];
-  while (stack.length > 0) {
-    const s = stack.pop()!;
-    if (seen.has(s)) continue;
-    seen.add(s);
-    for (const e of nfa.out[s]) {
-      const { label } = e;
-      const passable =
-        label.kind === 'epsilon' ||
-        (label.kind === 'assert' && (label.anchor === 'start' ? ctx.atStart : ctx.atEnd));
-      if (passable && !seen.has(e.to)) stack.push(e.to);
-    }
-  }
-  return [...seen].sort((a, b) => a - b);
+  return createCloser(nfa)(states, ctx);
 }
 
 export function hasStartAssertion(nfa: Nfa): boolean {

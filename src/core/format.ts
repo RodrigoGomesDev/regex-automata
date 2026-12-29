@@ -55,7 +55,12 @@ function formatRanges(set: CharSet): string {
 export function formatCharSet(set: CharSet): string {
   if (set.isEmpty) return '∅';
   for (const [named, label] of NAMED) if (set.equals(named)) return label;
-  if (set.size === 1) return formatCodeUnit(set.min);
+  if (set.size === 1) {
+    // These would read as the "any character" class, an anchor or an epsilon edge.
+    const code = set.min;
+    const ch = String.fromCharCode(code);
+    return ch === '.' || ch === '^' || ch === '$' ? `\\${ch}` : ch === 'ε' ? '\\u03B5' : formatCodeUnit(code);
+  }
 
   const complement = set.complement();
   if (complement.ranges.length < set.ranges.length || complement.size < set.size / 64) {

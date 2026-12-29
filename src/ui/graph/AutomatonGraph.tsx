@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
-import { basisPath, NODE_RADIUS, type Layout } from './layout';
+import { basisPath, NODE_RADIUS, shortLabel, type Layout } from './layout';
+import { clampZoom as clamp, follow, pinch, type Point, type View } from './view';
 
 interface Props {
   layout: Layout;
@@ -9,23 +10,17 @@ interface Props {
   activeEdge: { from: number; to: number } | null;
   /** Whether the highlighted states are in an accepting configuration. */
   accepted: boolean;
+  /** Animation position; every step brings the active states back into view. */
+  step: number;
 }
 
-interface View {
-  k: number;
-  x: number;
-  y: number;
-}
-
-const MIN_ZOOM = 0.15;
-const MAX_ZOOM = 4;
 const READABLE_ZOOM = 1;
-const clamp = (k: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, k));
 
-export function AutomatonGraph({ layout, active, activeEdge, accepted }: Props) {
+export function AutomatonGraph({ layout, active, activeEdge, accepted, step }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>({ k: 1, x: 0, y: 0 });
-  const drag = useRef<{ id: number; x: number; y: number } | null>(null);
+  /** Pointers currently down on the canvas: one pans, two pinch. */
+  const pointers = useRef(new Map<number, Point>());
 
   /**
    * `all` scales the whole graph into view. `readable` does the same but never
@@ -68,17 +63,10 @@ export function AutomatonGraph({ layout, active, activeEdge, accepted }: Props) 
     const el = containerRef.current;
     if (!el || activeKey === '') return;
     const ids = new Set(activeKey.split(',').map(Number));
-    const xs = layout.nodes.filter((n) => ids.has(n.id)).map((n) => n.x);
-    if (xs.length === 0) return;
-    const margin = 48;
-    setView((v) => {
-      const left = Math.min(...xs) * v.k + v.x;
-      const right = Math.max(...xs) * v.k + v.x;
-      if (left >= margin && right <= el.clientWidth - margin) return v;
-      const center = ((Math.min(...xs) + Math.max(...xs)) / 2) * v.k;
-      return { ...v, x: el.clientWidth / 2 - center };
-    });
-  }, [activeKey, layout]);
+    const points = layout.nodes.filter((n) => ids.has(n.id));
+    if (points.length === 0) return;
+    setView((v) => follow(v, points, el.clientWidth, el.clientHeight));
+  }, [activeKey, step, layout]);
 
   const zoomAt = useCallback((factor: number, cx: number, cy: number) => {
     setView((v) => {
@@ -103,20 +91,28 @@ export function AutomatonGraph({ layout, active, activeEdge, accepted }: Props) 
   }, [zoomAt]);
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if ((e.target as Element).closest('button')) return;
-    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    if ((e.target as Element).closest('button') || pointers.current.size >= 2) return;
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    const d = drag.current;
-    if (!d || d.id !== e.pointerId) return;
-    const dx = e.clientX - d.x;
-    const dy = e.clientY - d.y;
-    drag.current = { ...d, x: e.clientX, y: e.clientY };
-    setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
+    const previous = pointers.current.get(e.pointerId);
+    if (!previous) return;
+    const next = { x: e.clientX, y: e.clientY };
+    const other = [...pointers.current].find(([id]) => id !== e.pointerId)?.[1];
+    pointers.current.set(e.pointerId, next);
+    if (!other) {
+      setView((v) => ({ ...v, x: v.x + next.x - previous.x, y: v.y + next.y - previous.y }));
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const local = (p: Point) => ({ x: p.x - rect.left, y: p.y - rect.top });
+    const before = [local(previous), local(other)] as const;
+    const after = [local(next), local(other)] as const;
+    setView((v) => pinch(v, before, after));
   };
-  const endDrag = () => {
-    drag.current = null;
+  const endDrag = (e: PointerEvent<HTMLDivElement>) => {
+    pointers.current.delete(e.pointerId);
   };
 
   const zoomButton = (factor: number) => {
@@ -177,7 +173,8 @@ export function AutomatonGraph({ layout, active, activeEdge, accepted }: Props) 
                   strokeWidth={4}
                   paintOrder="stroke"
                 >
-                  {e.label}
+                  {shortLabel(e.label)}
+                  {shortLabel(e.label) !== e.label && <title>{e.label}</title>}
                 </text>
               </g>
             );
